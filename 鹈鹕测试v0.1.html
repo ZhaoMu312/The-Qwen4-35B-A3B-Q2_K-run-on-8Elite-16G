@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+  <defs>
+    <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7ec8e3"/>
+      <stop offset="100%" stop-color="#bde4f5"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Background -->
+  <rect width="800" height="600" fill="url(#skyGrad)"/>
+
+  <!-- Sun -->
+  <circle cx="720" cy="100" r="50" fill="#FFD700">
+    <animate attributeName="r" values="50;55;50" dur="3s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Cloud -->
+  <g opacity="0.8">
+    <ellipse cx="200" cy="140" rx="70" ry="30" fill="#fff"/>
+    <animateTransform attributeName="transform" type="translate" values="0,0;25,0;0,0" dur="6s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Ground -->
+  <rect x="0" y="480" width="800" height="120" fill="#8B4517"/>
+  <path d="M0,480 Q400,-30 800,480" fill="#6b8e23"/>
+
+  <!-- Bicycle -->
+  <g>
+    <!-- Rear wheel -->
+    <circle cx="200" cy="470" r="50" stroke="#333" stroke-width="6" fill="none"/>
+    <line x1="200" y1="420" x2="200" y2="520" stroke="#333" stroke-width="2">
+      <animateTransform attributeName="transform" type="rotate" from="0 200 470" to="360 200 470" dur="2s" repeatCount="indefinite"/>
+    </line>
+
+    <!-- Front wheel -->
+    <circle cx="580" cy="470" r="50" stroke="#333" stroke-width="6" fill="none"/>
+    <line x1="580" y1="420" x2="580" y2="520" stroke="#333" stroke-width="2">
+      <animateTransform attributeName="transform" type="rotate" from="0 580 470" to="360 580 470" dur="2s" repeatCount="indefinite"/>
+    </line>
+
+    <!-- Bike frame -->
+    <path d="M200,470 L400,470 L580,370" stroke="#333" stroke-width="4" fill="none"/>
+    <path d="M400,470 L580,470 L620,430" stroke="#333" stroke-width="4" fill="none"/>
+
+    <!-- Pelican -->
+    <g>
+      <!-- Body -->
+      <ellipse cx="300" cy="390" rx="50" ry="25" fill="#F5F5DC"/>
+      <!-- Beak -->
+      <path d="M250,390 L270,410 L290,380" stroke="#DAA52C" stroke-width="2" fill="#FFA500"/>
+      <!-- Throat pouch -->
+      <ellipse cx="260" cy="400" rx="20" ry="10" fill="#FFB6C1"/>
+      <!-- Wings -->
+      <path d="M300,390 L280,420 M350,390 L370,420" stroke="#333" stroke-width="2" fill="none"/>
+      <!-- Legs -->
+      <line x1="300" y1="415" x2="280" y2="460" stroke="#333" stroke-width="2">
+        <animateTransform attributeName="transform" type="rotate" from="0 300 415" to="360 300 415" dur="2s" repeatCount="indefinite"/>
+      </line>
+    </g>
+
+    <!-- Pedaling motion -->
+    <path d="M400,470 L380,520 M400,470 L420,520" stroke="#333" stroke-width="4">
+      <animateTransform attributeName="transform" type="rotate" from="0 400 470" to="360 400 470" dur="2s" repeatCount="indefinite"/>
+    </path>
+  </g>
+
+  <!-- Wind lines -->
+  <line x1="50" y1="200" x2="100" y2="250" stroke="#fff" stroke-width="2">
+    <animate attributeName="opacity" values="0;1;0" dur="2s" repeatCount="indefinite"/>
+  </line>
+</svg>

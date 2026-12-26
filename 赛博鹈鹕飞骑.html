@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head><!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>Cyber Pelican Rider</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;background:#0500aa;overflow:hidden;font-family:"Segoe UI",Arial,sans-serif;}
+#wrap{position:relative;width:100vw;height:100vh;}
+canvas{display:block;position:absolute;top:0;left:0;}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;color:#fff;z-index:10;}
+#hud{position:absolute;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;font-size:18px;color:#9ffcff;pointer-events:auto;z-index:5;text-shadow:0 0 6px #00ffff;}
+.btn{background:linear-gradient(45deg,#00e5ff,#7b2fff);border:none;color:#fff;padding:12px 28px;font-size:20px;border-radius:30px;cursor:pointer;pointer-events:auto;box-shadow:0 0 12px rgba(0,229,255,.6);letter-spacing:2px;}
+.btn:hover{filter:brightness(1.15);}
+#hud button{background:rgba(0,40,80,.6);border:1px solid #00e5ff;color:#9ffcff;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:14px;}
+</style>
+</head>
+<body>
+
+<div id="wrap">
+<canvas id="game"></canvas>
+<div id="hud">
+<span id="scoreBox">分数: 0</span>
+<span id="hsBox">最高分: 0</span>
+<button id="pauseBtn">暂停 (P)</button>
+</div>
+<div class="overlay" id="startScreen">
+<h1 style="font-size:42px;text-shadow:0 0 18px #0ff;">赛博鹈鹕飞骑</h1>
+<p style="margin:14px 0;color:#aef;">← → / A D 移动 · 吃鱼加分 · 躲避陨石和路障</p>
+<button class="btn" id="startBtn">开始游戏</button>
+</div>
+<div class="overlay" id="overScreen" style="display:none;">
+<h2 style="font-size:34px;color:#ff6e6e;">游戏结束</h2>
+<p id="finalScore" style="margin:10px 0;"></p>
+<button class="btn" id="restartBtn">重新开始</button>
+</div>
+<div class="overlay" id="pauseScreen" style="display:none;">
+<h2 style="font-size:34px;color:#ffe67b;">已暂停</h2>
+<button class="btn" id="resumeBtn">继续游戏</button>
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ===== canvas ===== */
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+let W=window.innerWidth,H=window.innerHeight;
+canvas.width=W;canvas.height=H;
+
+const hudScore=document.getElementById('scoreBox');
+const hudHS=document.getElementById('hsBox');
+const startScreen=document.getElementById('startScreen');
+const overScreen=document.getElementById('overScreen');
+const pauseScreen=document.getElementById('pauseScreen');
+document.getElementById('startBtn').addEventListener('click',startGame);
+document.getElementById('restartBtn').addEventListener('click',startGame);
+document.getElementById('resumeBtn').addEventListener('click',togglePause);
+document.getElementById('pauseBtn').addEventListener('click',togglePause);
+
+/* ===== audio ===== */
+let AC=null;
+function ensureAudio(){if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();}
+function beep(freq,dur,type,vol){
+  if(!AC)return;
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=type||'square';o.frequency.setValueAtTime(freq,AC.currentTime);
+  g.gain.setValueAtTime(vol||0.2,AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+dur);
+  o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+dur+0.05);
+}
+function sfxEat(){beep(880,0.12,'sine',0.3);beep(1320,0.14,'square',0.2);}
+function sfxHit(){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sawtooth';o.frequency.setValueAtTime(400,AC.currentTime);o.frequency.linearRampToValueAtTime(80,AC.currentTime+0.3);g.gain.setValueAtTime(0.35,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.35);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+0.4);}
+function sfxExplosion(){if(!AC)return;const len=AC.sampleRate*0.3|0,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*((len-i)/len)**2;const s=AC.createBufferSource();s.buffer=buf;const g=AC.createGain();g.gain.setValueAtTime(0.4,AC.currentTime);s.connect(g).connect(AC.destination);s.start();}
+function sfxJump(){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type='triangle';o.frequency.setValueAtTime(330,AC.currentTime);o.frequency.linearRampToValueAtTime(660,AC.currentTime+0.15);g.gain.setValueAtTime(0.25,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.2);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+0.25);}
+
+/* ===== game states ===== */
+const S_START=0,S_PLAY=1,S_PAUSE=2,S_OVER=3;
+let gameState=S_START,score=0,highScore=0,difficultyTimer=0;
+try{const s=localStorage.getItem('pelicanHS');if(s)highScore=parseInt(s,10);}catch(e){}
+
+/* ===== player ===== */
+const player={x:W/2,y:H*0.78,speed:340,lives:5};
+
+/* ===== entities ===== */
+let meteors=[],roadblocks=[],fishs=[],particles=[];
+let nebulaScroll=0,bridgeScroll=0,lastTime=performance.now();
+let meteorTimer=0,blockTimer=0,fishTimer=0;
+
+/* ===== input ===== */
+const keys={left:false,right:false};
+document.addEventListener('keydown',function(e){
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A'){keys.left=true;}
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D'){keys.right=true;}
+  if(e.key==='p'||e.key==='P')togglePause();
+});
+document.addEventListener('keyup',function(e){
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')keys.left=false;
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')keys.right=false;
+});
+
+/* ===== touch ===== */
+let touchActive=false,touchStartX=0;
+canvas.addEventListener('touchstart',function(e){touchActive=true;touchStartX=e.touches[0].clientX;},{passive:true});
+canvas.addEventListener('touchmove',function(e){
+  if(touchActive){const dx=e.touches[0].clientX-touchStartX;if(Math.abs(dx)>5)player.touchDelta=dx;}
+},{passive:false});
+
+/* ===== drawing ===== */
+function drawBackground(dt){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a015e');g.addColorStop(1,'#1b0f3d');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  /* nebula */
+  const t=performance.now()*0.00002;
+  for(let i=0;i<6;i++){
+    const y=(H*0.1+i*(H*0.17))%H+Math.sin(t+i)*20;
+    const grd=ctx.createRadialGradient(W*0.3+i*50,y,10,W*0.3+i*50,y,180);
+    grd.addColorStop(0,i%2===0?'rgba(0,255,255,0.7)':'rgba(255,0,255,0.7)');
+    grd.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=grd;ctx.fillRect(0,y-90,W,180);
+  }
+  /* bridge floor */
+  ctx.strokeStyle='rgba(60,90,140,0.5)';ctx.lineWidth=2;
+  for(let i=0;i<14;i++){const y=((i*H/14)+bridgeScroll)%H;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  ctx.strokeStyle='rgba(40,70,110,0.4)';
+  for(let i=0;i<10;i++){const x=((i*W/10)+bridgeScroll*0.3)%W;ctx.beginPath();ctx.moveTo(x,H*0.5);ctx.lineTo(x,H);ctx.stroke();}
+}
+
+function drawPelican(){
+  const px=player.x,py=player.y;
+  /* bike */
+  ctx.save();ctx.translate(px,py+24);
+  ctx.strokeStyle='#aaa';ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(-18,0,12,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.arc(18,0,12,0,Math.PI*2);ctx.stroke();
+  /* spokes */
+  const angle=(performance.now()*0.005)%(Math.PI*2);
+  for(let i=0;i<6;i++){const a=angle+i*Math.PI/3;ctx.beginPath();ctx.moveTo(-18+Math.cos(a)*12,Math.sin(a)*12);ctx.lineTo(-18,0);ctx.stroke();}
+  ctx.restore();
+  /* body */
+  ctx.save();ctx.translate(px,py);
+  ctx.fillStyle='#f5e8c8';
+  ctx.beginPath();ctx.ellipse(0,0,22,16,0,0,Math.PI*2);ctx.fill();
+  /* beak */
+  ctx.fillStyle='#ffa830';
+  ctx.beginPath();ctx.moveTo(px+22,py-4);ctx.lineTo(px+38,py+2);ctx.lineTo(px+22,py+6);ctx.closePath();ctx.fill();
+  /* eye */
+  ctx.fillStyle='#222';
+  ctx.beginPath();ctx.arc(px+10,py-8,3,0,Math.PI*2);ctx.fill();
+  /* wings */
+  ctx.fillStyle='#d4c8a0';
+  ctx.beginPath();ctx.moveTo(px-10,py-6);ctx.lineTo(px-20,py+10);ctx.lineTo(px+5,py+6);ctx.closePath();ctx.fill();
+  ctx.restore();
+}
+
+function drawMeteor(x,y,r){
+  ctx.save();ctx.translate(x,y);
+  const grd=ctx.createRadialGradient(0,0,r*0.3,0,0,r);
+  grd.addColorStop(0,'#ffaa44');grd.addColorStop(1,'#885522');
+  ctx.fillStyle=grd;ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
+  /* trail */
+  ctx.strokeStyle='rgba(255,200,100,0.6)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(-r,- r-8);ctx.lineTo(r,r+4);ctx.stroke();
+  ctx.restore();
+}
+
+function drawRoadblock(x,y){
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle='#ff4444';ctx.fillRect(-20,0,40,20);
+  ctx.fillStyle='#fff';for(let i=0;i<3;i++){ctx.fillRect(-18+i*14,2,6,16);}
+  ctx.restore();
+}
+
+function drawFish(x,y){
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle='#6cf';ctx.beginPath();ctx.ellipse(0,0,14,8,0,0,Math.PI*2);ctx.fill();
+  /* tail */
+  ctx.fillStyle='#4ae';ctx.beginPath();ctx.moveTo(-14,-2);ctx.lineTo(-22,6);ctx.lineTo(-14,8);ctx.closePath();ctx.fill();
+  /* eye */
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(8,-3,2,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+
+function drawParticles(){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx;p.y+=p.vy;p.life-=p.decay;
+    if(p.life<=0){particles.splice(i,1);continue;}
+    ctx.globalAlpha=p.life/p.maxLife;
+    ctx.fillStyle=p.color;
+    ctx.fillRect(p.x-p.s/2,p.y-p.s/2,p.s,p.s);
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ===== spawn helpers ===== */
+function spawnExplosion(x,y,count,color){
+  for(let i=0;i<count;i++){
+    particles.push({x:x,y:y,vx:(Math.random()-0.5)*6,vy:(Math.random()-0.5)*6,s:3+Math.random()*4,life:1,maxLife:1,decay:0.02,color:color});
+  }
+}
+
+/* ===== game logic ===== */
+function updateHUD(){hudScore.textContent='分数: '+score;hudHS.textContent='最高分: '+highScore;}
+
+function togglePause(){
+  if(gameState===S_PLAY){gameState=S_PAUSE;pauseScreen.style.display='flex';}
+  else if(gameState===S_PAUSE){gameState=S_PLAY;pauseScreen.style.display='none';}
+}
+
+function startGame(){
+  ensureAudio();meteors=[];roadblocks=[];fishs=[];particles=[];score=0;difficultyTimer=0;player.x=W/2;player.y=H*0.78;player.lives=5;gameState=S_PLAY;startScreen.style.display='none';overScreen.style.display='none';pauseScreen.style.display='none';updateHUD();
+}
+
+function gameOver(){
+  gameState=S_OVER;if(score>highScore){highScore=score;try{localStorage.setItem('pelicanHS',String(highScore));}catch(e){}}finalScoreEl.textContent='最终分数: '+score;overScreen.style.display='flex';sfxHit();updateHUD();
+}
+
+/* ===== main loop ===== */
+function gameLoop(now){
+  const dt=(now-lastTime)/1000;lastTime=now;
+  /* background always animates */
+  nebulaScroll+=dt*20;bridgeScroll+=dt*60;
+  drawBackground(dt);
+
+  if(gameState===S_PLAY||gameState===S_OVER){
+    /* player movement */
+    let moveDir=0;
+    if(keys.left)moveDir=-1;if(keys.right)moveDir=1;
+    player.x+=moveDir*player.speed*dt;
+    player.x=Math.max(30,Math.min(W-30,player.x));
+    /* touch delta */
+    if(player.touchDelta!==undefined&&player.touchDelta!==0){
+      player.x+=player.touchDelta*0.5;touchStartX=canvas.width-player.x+touchStartX;
+      player.touchDelta=0;
+    }
+
+    /* spawn meteors */
+    meteorTimer+=dt;const meteorInterval=Math.max(0.4,2.0-difficultyTimer*0.1);
+    if(meteorTimer>=meteorInterval){meteorTimer=0;meteors.push({x:Math.random()*W,y:-30,r:12+Math.random()*18,speed:200+difficultyTimer*20});}
+    /* spawn roadblocks */
+    blockTimer+=dt;const blockInterval=Math.max(0.5,3.0-difficultyTimer*0.15);
+    if(blockTimer>=blockInterval){blockTimer=0;roadblocks.push({x:Math.random()*W,y:-20,speed:180+difficultyTimer*15});}
+    /* spawn fish */
+    fishTimer+=dt;const fishInterval=Math.max(0.6,4.0-difficultyTimer*0.2);
+    if(fishTimer>=fishInterval){fishTimer=0;fishs.push({x:Math.random()*W,y:-15,speed:120});}
+
+    /* update meteors */
+    for(let i=meteors.length-1;i>=0;i--){meteors[i].y+=meteors[i].speed*dt;if(meteors[i].y>H+30)meteors.splice(i,1);}
+    /* update roadblocks */
+    for(let i=roadblocks.length-1;i>=0;i--){roadblocks[i].y+=roadblocks[i].speed*dt;if(roadblocks[i].y>H+30)roadblocks.splice(i,1);}
+    /* update fish */
+    for(let i=fishs.length-1;i>=0;i--){fishs[i].y+=fishs[i].speed*dt;if(fishs[i].y>H+30)fishs.splice(i,1);}
+
+    /* draw entities */
+    drawMeteorsAndRoadblocks();
+    drawFishAll();
+    drawPelican();
+    drawParticles();
+
+    /* collisions */
+    checkCollisions();
+
+    /* difficulty timer */
+    difficultyTimer+=dt;
+
+    /* HUD */
+    updateHUD();
+  } else if(gameState===S_PAUSE){
+    drawPelican();drawParticles();
+  } else if(gameState===S_START||gameState===S_OVER){
+    /* idle animation: just background + particles */
+    drawParticles();
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+function drawMeteorsAndRoadblocks(){
+  for(let i=0;i<meteors.length;i++){drawMeteor(meteors[i].x,meteors[i].y,meteors[i].r);}
+  for(let i=0;i<roadblocks.length;i++){drawRoadblock(roadblocks[i].x,roadblocks[i].y);}
+}
+function drawFishAll(){for(let i=0;i<fishs.length;i++){drawFish(fishs[i].x,fishs[i].y);}}
+
+function checkCollisions(){
+  /* meteors hit player */
+  for(let i=meteors.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-meteors[i].x),dy=Math.abs(player.y-meteors[i].y);
+    if(dx<meteors[i].r+22&&dy<meteors[i].r+16){
+      spawnExplosion(meteors[i].x,meteors[i].y,30,'#ffaa44');
+      meteors.splice(i,1);player.lives--;if(player.lives<=0)gameOver();sfxHit();
+    }
+  }
+  /* roadblocks */
+  for(let i=roadblocks.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-roadblocks[i].x),dy=Math.abs(player.y-roadblocks[i].y);
+    if(dx<42&&dy<36){spawnExplosion(roadblocks[i].x,roadblocks[i].y,20,'#ff4444');roadblocks.splice(i,1);player.lives--;if(player.lives<=0)gameOver();sfxHit();}
+  }
+  /* fish collect */
+  for(let i=fishs.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-fishs[i].x),dy=Math.abs(player.y-fishs[i].y);
+    if(dx<24&&dy<18){fishs.splice(i,1);score+=5;sfxEat();}
+  }
+}
+
+/* ===== init ===== */
+requestAnimationFrame(function(now){lastTime=now;gameLoop(now);});
+
+})();
+</script>
+</body>
+</html>
+<meta charset="utf-8">
+<title>Cyber Pelican Rider</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{width:100%;height:100%;background:#0500aa;overflow:hidden;font-family:"Segoe UI",Arial,sans-serif;}
+#wrap{position:relative;width:100vw;height:100vh;}
+canvas{display:block;position:absolute;top:0;left:0;}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center;color:#fff;z-index:10;}
+#hud{position:absolute;top:12px;left:14px;right:14px;display:flex;justify-content:space-between;font-size:18px;color:#9ffcff;pointer-events:auto;z-index:5;text-shadow:0 0 6px #00ffff;}
+.btn{background:linear-gradient(45deg,#00e5ff,#7b2fff);border:none;color:#fff;padding:12px 28px;font-size:20px;border-radius:30px;cursor:pointer;pointer-events:auto;box-shadow:0 0 12px rgba(0,229,255,.6);letter-spacing:2px;}
+.btn:hover{filter:brightness(1.15);}
+#hud button{background:rgba(0,40,80,.6);border:1px solid #00e5ff;color:#9ffcff;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:14px;}
+</style>
+</head>
+<body>
+
+<div id="wrap">
+<canvas id="game"></canvas>
+<div id="hud">
+<span id="scoreBox">分数: 0</span>
+<span id="hsBox">最高分: 0</span>
+<button id="pauseBtn">暂停 (P)</button>
+</div>
+<div class="overlay" id="startScreen">
+<h1 style="font-size:42px;text-shadow:0 0 18px #0ff;">赛博鹈鹕飞骑</h1>
+<p style="margin:14px 0;color:#aef;">← → / A D 移动 · 吃鱼加分 · 躲避陨石和路障</p>
+<button class="btn" id="startBtn">开始游戏</button>
+</div>
+<div class="overlay" id="overScreen" style="display:none;">
+<h2 style="font-size:34px;color:#ff6e6e;">游戏结束</h2>
+<p id="finalScore" style="margin:10px 0;"></p>
+<button class="btn" id="restartBtn">重新开始</button>
+</div>
+<div class="overlay" id="pauseScreen" style="display:none;">
+<h2 style="font-size:34px;color:#ffe67b;">已暂停</h2>
+<button class="btn" id="resumeBtn">继续游戏</button>
+</div>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+/* ===== canvas ===== */
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+let W=window.innerWidth,H=window.innerHeight;
+canvas.width=W;canvas.height=H;
+
+const hudScore=document.getElementById('scoreBox');
+const hudHS=document.getElementById('hsBox');
+const startScreen=document.getElementById('startScreen');
+const overScreen=document.getElementById('overScreen');
+const pauseScreen=document.getElementById('pauseScreen');
+document.getElementById('startBtn').addEventListener('click',startGame);
+document.getElementById('restartBtn').addEventListener('click',startGame);
+document.getElementById('resumeBtn').addEventListener('click',togglePause);
+document.getElementById('pauseBtn').addEventListener('click',togglePause);
+
+/* ===== audio ===== */
+let AC=null;
+function ensureAudio(){if(!AC)AC=new(window.AudioContext||window.webkitAudioContext)();if(AC.state==='suspended')AC.resume();}
+function beep(freq,dur,type,vol){
+  if(!AC)return;
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=type||'square';o.frequency.setValueAtTime(freq,AC.currentTime);
+  g.gain.setValueAtTime(vol||0.2,AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+dur);
+  o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+dur+0.05);
+}
+function sfxEat(){beep(880,0.12,'sine',0.3);beep(1320,0.14,'square',0.2);}
+function sfxHit(){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type='sawtooth';o.frequency.setValueAtTime(400,AC.currentTime);o.frequency.linearRampToValueAtTime(80,AC.currentTime+0.3);g.gain.setValueAtTime(0.35,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.35);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+0.4);}
+function sfxExplosion(){if(!AC)return;const len=AC.sampleRate*0.3|0,buf=AC.createBuffer(1,len,AC.sampleRate),d=buf.getChannelData(0);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*((len-i)/len)**2;const s=AC.createBufferSource();s.buffer=buf;const g=AC.createGain();g.gain.setValueAtTime(0.4,AC.currentTime);s.connect(g).connect(AC.destination);s.start();}
+function sfxJump(){if(!AC)return;const o=AC.createOscillator(),g=AC.createGain();o.type='triangle';o.frequency.setValueAtTime(330,AC.currentTime);o.frequency.linearRampToValueAtTime(660,AC.currentTime+0.15);g.gain.setValueAtTime(0.25,AC.currentTime);g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+0.2);o.connect(g).connect(AC.destination);o.start();o.stop(AC.currentTime+0.25);}
+
+/* ===== game states ===== */
+const S_START=0,S_PLAY=1,S_PAUSE=2,S_OVER=3;
+let gameState=S_START,score=0,highScore=0,difficultyTimer=0;
+try{const s=localStorage.getItem('pelicanHS');if(s)highScore=parseInt(s,10);}catch(e){}
+
+/* ===== player ===== */
+const player={x:W/2,y:H*0.78,speed:340,lives:5};
+
+/* ===== entities ===== */
+let meteors=[],roadblocks=[],fishs=[],particles=[];
+let nebulaScroll=0,bridgeScroll=0,lastTime=performance.now();
+let meteorTimer=0,blockTimer=0,fishTimer=0;
+
+/* ===== input ===== */
+const keys={left:false,right:false};
+document.addEventListener('keydown',function(e){
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A'){keys.left=true;}
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D'){keys.right=true;}
+  if(e.key==='p'||e.key==='P')togglePause();
+});
+document.addEventListener('keyup',function(e){
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A')keys.left=false;
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D')keys.right=false;
+});
+
+/* ===== touch ===== */
+let touchActive=false,touchStartX=0;
+canvas.addEventListener('touchstart',function(e){touchActive=true;touchStartX=e.touches[0].clientX;},{passive:true});
+canvas.addEventListener('touchmove',function(e){
+  if(touchActive){const dx=e.touches[0].clientX-touchStartX;if(Math.abs(dx)>5)player.touchDelta=dx;}
+},{passive:false});
+
+/* ===== drawing ===== */
+function drawBackground(dt){
+  const g=ctx.createLinearGradient(0,0,0,H);
+  g.addColorStop(0,'#0a015e');g.addColorStop(1,'#1b0f3d');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+  /* nebula */
+  const t=performance.now()*0.00002;
+  for(let i=0;i<6;i++){
+    const y=(H*0.1+i*(H*0.17))%H+Math.sin(t+i)*20;
+    const grd=ctx.createRadialGradient(W*0.3+i*50,y,10,W*0.3+i*50,y,180);
+    grd.addColorStop(0,i%2===0?'rgba(0,255,255,0.7)':'rgba(255,0,255,0.7)');
+    grd.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle=grd;ctx.fillRect(0,y-90,W,180);
+  }
+  /* bridge floor */
+  ctx.strokeStyle='rgba(60,90,140,0.5)';ctx.lineWidth=2;
+  for(let i=0;i<14;i++){const y=((i*H/14)+bridgeScroll)%H;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  ctx.strokeStyle='rgba(40,70,110,0.4)';
+  for(let i=0;i<10;i++){const x=((i*W/10)+bridgeScroll*0.3)%W;ctx.beginPath();ctx.moveTo(x,H*0.5);ctx.lineTo(x,H);ctx.stroke();}
+}
+
+function drawPelican(){
+  const px=player.x,py=player.y;
+  /* bike */
+  ctx.save();ctx.translate(px,py+24);
+  ctx.strokeStyle='#aaa';ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(-18,0,12,0,Math.PI*2);ctx.stroke();
+  ctx.beginPath();ctx.arc(18,0,12,0,Math.PI*2);ctx.stroke();
+  /* spokes */
+  const angle=(performance.now()*0.005)%(Math.PI*2);
+  for(let i=0;i<6;i++){const a=angle+i*Math.PI/3;ctx.beginPath();ctx.moveTo(-18+Math.cos(a)*12,Math.sin(a)*12);ctx.lineTo(-18,0);ctx.stroke();}
+  ctx.restore();
+  /* body */
+  ctx.save();ctx.translate(px,py);
+  ctx.fillStyle='#f5e8c8';
+  ctx.beginPath();ctx.ellipse(0,0,22,16,0,0,Math.PI*2);ctx.fill();
+  /* beak */
+  ctx.fillStyle='#ffa830';
+  ctx.beginPath();ctx.moveTo(px+22,py-4);ctx.lineTo(px+38,py+2);ctx.lineTo(px+22,py+6);ctx.closePath();ctx.fill();
+  /* eye */
+  ctx.fillStyle='#222';
+  ctx.beginPath();ctx.arc(px+10,py-8,3,0,Math.PI*2);ctx.fill();
+  /* wings */
+  ctx.fillStyle='#d4c8a0';
+  ctx.beginPath();ctx.moveTo(px-10,py-6);ctx.lineTo(px-20,py+10);ctx.lineTo(px+5,py+6);ctx.closePath();ctx.fill();
+  ctx.restore();
+}
+
+function drawMeteor(x,y,r){
+  ctx.save();ctx.translate(x,y);
+  const grd=ctx.createRadialGradient(0,0,r*0.3,0,0,r);
+  grd.addColorStop(0,'#ffaa44');grd.addColorStop(1,'#885522');
+  ctx.fillStyle=grd;ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
+  /* trail */
+  ctx.strokeStyle='rgba(255,200,100,0.6)';ctx.lineWidth=2;
+  ctx.beginPath();ctx.moveTo(-r,- r-8);ctx.lineTo(r,r+4);ctx.stroke();
+  ctx.restore();
+}
+
+function drawRoadblock(x,y){
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle='#ff4444';ctx.fillRect(-20,0,40,20);
+  ctx.fillStyle='#fff';for(let i=0;i<3;i++){ctx.fillRect(-18+i*14,2,6,16);}
+  ctx.restore();
+}
+
+function drawFish(x,y){
+  ctx.save();ctx.translate(x,y);
+  ctx.fillStyle='#6cf';ctx.beginPath();ctx.ellipse(0,0,14,8,0,0,Math.PI*2);ctx.fill();
+  /* tail */
+  ctx.fillStyle='#4ae';ctx.beginPath();ctx.moveTo(-14,-2);ctx.lineTo(-22,6);ctx.lineTo(-14,8);ctx.closePath();ctx.fill();
+  /* eye */
+  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(8,-3,2,0,Math.PI*2);ctx.fill();
+  ctx.restore();
+}
+
+function drawParticles(){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx;p.y+=p.vy;p.life-=p.decay;
+    if(p.life<=0){particles.splice(i,1);continue;}
+    ctx.globalAlpha=p.life/p.maxLife;
+    ctx.fillStyle=p.color;
+    ctx.fillRect(p.x-p.s/2,p.y-p.s/2,p.s,p.s);
+  }
+  ctx.globalAlpha=1;
+}
+
+/* ===== spawn helpers ===== */
+function spawnExplosion(x,y,count,color){
+  for(let i=0;i<count;i++){
+    particles.push({x:x,y:y,vx:(Math.random()-0.5)*6,vy:(Math.random()-0.5)*6,s:3+Math.random()*4,life:1,maxLife:1,decay:0.02,color:color});
+  }
+}
+
+/* ===== game logic ===== */
+function updateHUD(){hudScore.textContent='分数: '+score;hudHS.textContent='最高分: '+highScore;}
+
+function togglePause(){
+  if(gameState===S_PLAY){gameState=S_PAUSE;pauseScreen.style.display='flex';}
+  else if(gameState===S_PAUSE){gameState=S_PLAY;pauseScreen.style.display='none';}
+}
+
+function startGame(){
+  ensureAudio();meteors=[];roadblocks=[];fishs=[];particles=[];score=0;difficultyTimer=0;player.x=W/2;player.y=H*0.78;player.lives=5;gameState=S_PLAY;startScreen.style.display='none';overScreen.style.display='none';pauseScreen.style.display='none';updateHUD();
+}
+
+function gameOver(){
+  gameState=S_OVER;if(score>highScore){highScore=score;try{localStorage.setItem('pelicanHS',String(highScore));}catch(e){}}finalScoreEl.textContent='最终分数: '+score;overScreen.style.display='flex';sfxHit();updateHUD();
+}
+
+/* ===== main loop ===== */
+function gameLoop(now){
+  const dt=(now-lastTime)/1000;lastTime=now;
+  /* background always animates */
+  nebulaScroll+=dt*20;bridgeScroll+=dt*60;
+  drawBackground(dt);
+
+  if(gameState===S_PLAY||gameState===S_OVER){
+    /* player movement */
+    let moveDir=0;
+    if(keys.left)moveDir=-1;if(keys.right)moveDir=1;
+    player.x+=moveDir*player.speed*dt;
+    player.x=Math.max(30,Math.min(W-30,player.x));
+    /* touch delta */
+    if(player.touchDelta!==undefined&&player.touchDelta!==0){
+      player.x+=player.touchDelta*0.5;touchStartX=canvas.width-player.x+touchStartX;
+      player.touchDelta=0;
+    }
+
+    /* spawn meteors */
+    meteorTimer+=dt;const meteorInterval=Math.max(0.4,2.0-difficultyTimer*0.1);
+    if(meteorTimer>=meteorInterval){meteorTimer=0;meteors.push({x:Math.random()*W,y:-30,r:12+Math.random()*18,speed:200+difficultyTimer*20});}
+    /* spawn roadblocks */
+    blockTimer+=dt;const blockInterval=Math.max(0.5,3.0-difficultyTimer*0.15);
+    if(blockTimer>=blockInterval){blockTimer=0;roadblocks.push({x:Math.random()*W,y:-20,speed:180+difficultyTimer*15});}
+    /* spawn fish */
+    fishTimer+=dt;const fishInterval=Math.max(0.6,4.0-difficultyTimer*0.2);
+    if(fishTimer>=fishInterval){fishTimer=0;fishs.push({x:Math.random()*W,y:-15,speed:120});}
+
+    /* update meteors */
+    for(let i=meteors.length-1;i>=0;i--){meteors[i].y+=meteors[i].speed*dt;if(meteors[i].y>H+30)meteors.splice(i,1);}
+    /* update roadblocks */
+    for(let i=roadblocks.length-1;i>=0;i--){roadblocks[i].y+=roadblocks[i].speed*dt;if(roadblocks[i].y>H+30)roadblocks.splice(i,1);}
+    /* update fish */
+    for(let i=fishs.length-1;i>=0;i--){fishs[i].y+=fishs[i].speed*dt;if(fishs[i].y>H+30)fishs.splice(i,1);}
+
+    /* draw entities */
+    drawMeteorsAndRoadblocks();
+    drawFishAll();
+    drawPelican();
+    drawParticles();
+
+    /* collisions */
+    checkCollisions();
+
+    /* difficulty timer */
+    difficultyTimer+=dt;
+
+    /* HUD */
+    updateHUD();
+  } else if(gameState===S_PAUSE){
+    drawPelican();drawParticles();
+  } else if(gameState===S_START||gameState===S_OVER){
+    /* idle animation: just background + particles */
+    drawParticles();
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+function drawMeteorsAndRoadblocks(){
+  for(let i=0;i<meteors.length;i++){drawMeteor(meteors[i].x,meteors[i].y,meteors[i].r);}
+  for(let i=0;i<roadblocks.length;i++){drawRoadblock(roadblocks[i].x,roadblocks[i].y);}
+}
+function drawFishAll(){for(let i=0;i<fishs.length;i++){drawFish(fishs[i].x,fishs[i].y);}}
+
+function checkCollisions(){
+  /* meteors hit player */
+  for(let i=meteors.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-meteors[i].x),dy=Math.abs(player.y-meteors[i].y);
+    if(dx<meteors[i].r+22&&dy<meteors[i].r+16){
+      spawnExplosion(meteors[i].x,meteors[i].y,30,'#ffaa44');
+      meteors.splice(i,1);player.lives--;if(player.lives<=0)gameOver();sfxHit();
+    }
+  }
+  /* roadblocks */
+  for(let i=roadblocks.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-roadblocks[i].x),dy=Math.abs(player.y-roadblocks[i].y);
+    if(dx<42&&dy<36){spawnExplosion(roadblocks[i].x,roadblocks[i].y,20,'#ff4444');roadblocks.splice(i,1);player.lives--;if(player.lives<=0)gameOver();sfxHit();}
+  }
+  /* fish collect */
+  for(let i=fishs.length-1;i>=0;i--){
+    const dx=Math.abs(player.x-fishs[i].x),dy=Math.abs(player.y-fishs[i].y);
+    if(dx<24&&dy<18){fishs.splice(i,1);score+=5;sfxEat();}
+  }
+}
+
+/* ===== init ===== */
+requestAnimationFrame(function(now){lastTime=now;gameLoop(now);});
+
+})();
+</script>
+</body>
+</html>
