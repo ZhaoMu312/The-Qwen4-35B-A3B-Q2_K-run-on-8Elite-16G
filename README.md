@@ -1,14 +1,14 @@
 # 手机 NPU 本地跑的「鹈鹕三件套」🦩
 
-在 iQOO 13（16GB + 512GB）上用 MNN 本地推理 Qwen 35B-A3B（Q2_K 量化）生成的三个单文件 HTML 页面。
+在 iQOO 13（16GB + 512GB）上用 **MobiInfer** 本地推理 Qwen4-35B-A3B（Q2_K 量化）生成的三个单文件 HTML 页面。
 
 ## 运行环境
 
 | 项目 | 配置 |
 |---|---|
-| 手机 | iQOO 13，16GB + 512GB |
-| 推理 | MNN，NPU |
-| 模型 | Qwen 35B-A3B，Q2_K |
+| 手机 | iQOO 13，16GB + 512GB（骁龙 8 Elite） |
+| 推理 | **MobiInfer**（Android，Qualcomm Hexagon NPU 后端） |
+| 模型 | Qwen4-35B-A3B，Q2_K |
 | 上下文 | 8K |
 | temperature | 0.6 |
 | 附加 | KV 快照秒恢复、弹性专家缓存扩缩容 |
