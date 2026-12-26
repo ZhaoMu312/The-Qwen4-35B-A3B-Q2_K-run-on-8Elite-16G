@@ -17,9 +17,9 @@
 
 | 文件 | 标题 | 说明 |
 |---|---|---|
-| [cyber-pelican-rider.html](cyber-pelican-rider.html) | Cyber Pelican Rider | 赛博鹈鹕飞骑：Canvas 游戏，支持键盘 + 触摸，带音效（AudioContext） |
-| [cyberpunk-pelican.html](cyberpunk-pelican.html) | Cyberpunk Pelican | 赛博朋克鹈鹕场景（Canvas 动画） |
-| [pelican-test-v0.1.html](pelican-test-v0.1.html) | — | 早期测试版，内联 SVG 鹈鹕 |
+| [赛博鹈鹕飞骑.html](赛博鹈鹕飞骑.html) | Cyber Pelican Rider | Canvas 游戏，支持键盘 + 触摸，带音效（AudioContext） |
+| [鹈鹕测试v0.1.html](鹈鹕测试v0.1.html) | — | 早期测试版，内联 SVG 鹈鹕 |
+| [影视大片.html](影视大片.html) | Cyberpunk Pelican | ⚠️ **目前尚不可用**，暂时打不开 / 运行不正常 |
 
 全部是**单文件**，没有外部依赖，下载后浏览器双击打开即可。
 
